@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+
+<title>AI Human Action Detector</title>
+
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/pose-detection"></script>
+
+<style>
+body{
+    margin:0;
+    font-family:Arial,sans-serif;
+    background:linear-gradient(135deg,#050b20,#101c42,#0d2d6d);
+    color:white;
+    text-align:center;
+}
+
+h1{
+    margin-top:15px;
+}
+
+.container{
+    position:relative;
+    width:90vw;
+    max-width:900px;
+    margin:auto;
+}
+
+video,canvas{
+    width:100%;
+    border-radius:20px;
+}
+
+canvas{
+    position:absolute;
+    left:0;
+    top:0;
+}
+
+#actionBox{
+    margin-top:20px;
+    font-size:32px;
+    font-weight:bold;
+    padding:15px;
+    border-radius:20px;
+    background:rgba(255,255,255,0.1);
+    backdrop-filter:blur(10px);
+}
+
+button{
+    padding:12px 30px;
+    border:none;
+    border-radius:15px;
+    font-size:18px;
+    cursor:pointer;
+    margin:15px;
+}
+</style>
+</head>
+
+<body>
+
+<h1>🤖 AI Human Action Detector</h1>
+
+<button onclick="startCamera()">
+Start Camera
+</button>
+
+<div class="container">
+    <video id="video" autoplay playsinline></video>
+    <canvas id="canvas"></canvas>
+</div>
+
+<div id="actionBox">
+Waiting...
+</div>
+
+<script>
+
+let detector;
+let previousHipY = null;
+let previousTime = Date.now();
+
+const video = document.getElementById("video");
+const canvas = document.getElementById("canvas");
+const ctx = canvas.getContext("2d");
+
+async function loadModel(){
+
+    detector = await poseDetection.createDetector(
+        poseDetection.SupportedModels.MoveNet,
+        {
+            modelType:"SinglePoseLightning"
+        }
+    );
+
+    console.log("Model Loaded");
+
+}
+
+async function startCamera(){
+
+    const stream = await navigator.mediaDevices.getUserMedia({
+        video:{
+            facingMode:"user"
+        }
+    });
+
+    video.srcObject = stream;
+
+    video.onloadedmetadata = () => {
+
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+
+        detect();
+
+    };
+
+}
+
+function kp(pose,name){
+
+    return pose.keypoints.find(k=>k.name===name);
+
+}
+
+function distance(a,b){
+
+    return Math.sqrt(
+        (a.x-b.x)**2 +
+        (a.y-b.y)**2
+    );
+
+}
+
+function detectAction(pose){
+
+    const leftShoulder = kp(pose,"left_shoulder");
+    const rightShoulder = kp(pose,"right_shoulder");
+
+    const leftHip = kp(pose,"left_hip");
+    const rightHip = kp(pose,"right_hip");
+
+    const leftKnee = kp(pose,"left_knee");
+    const rightKnee = kp(pose,"right_knee");
+
+    const leftWrist = kp(pose,"left_wrist");
+    const rightWrist = kp(pose,"right_wrist");
+
+    const leftAnkle = kp(pose,"left_ankle");
+    const rightAnkle = kp(pose,"right_ankle");
+
+    if(!leftHip || !rightHip) return "Unknown";
+
+    const hipY = (leftHip.y + rightHip.y)/2;
+
+    const now = Date.now();
+
+    let speed = 0;
+
+    if(previousHipY !== null){
+
+        speed = Math.abs(hipY - previousHipY) /
+                (now - previousTime);
+
+    }
+
+    previousHipY = hipY;
+    previousTime = now;
+
+    const shoulderY =
+        (leftShoulder.y + rightShoulder.y)/2;
+
+    const kneeY =
+        (leftKnee.y + rightKnee.y)/2;
+
+    const bodyHeight =
+        Math.abs(shoulderY - kneeY);
+
+    if(leftWrist.y < leftShoulder.y &&
+       rightWrist.y < rightShoulder.y){
+
+        return "🙌 Both Hands Up";
+    }
+
+    if(leftWrist.y < leftShoulder.y){
+
+        return "👋 Raising Left Hand";
+    }
+
+    if(rightWrist.y < rightShoulder.y){
+
+        return "👋 Raising Right Hand";
+    }
+
+    if(bodyHeight < 100){
+
+        return "🪑 Sitting";
+    }
+
+    if(distance(leftHip,leftKnee) < 80 &&
+       distance(rightHip,rightKnee) < 80){
+
+        return "🏋️ Squatting";
+    }
+
+    if(speed > 1.2){
+
+        return "🏃 Running";
+    }
+
+    if(speed > 0.4){
+
+        return "🚶 Walking";
+    }
+
+    if(leftAnkle.y < leftKnee.y &&
+       rightAnkle.y < rightKnee.y){
+
+        return "🦘 Jumping";
+    }
+
+    return "🧍 Standing";
+
+}
+
+function drawKeypoints(keypoints){
+
+    ctx.fillStyle="lime";
+
+    for(let k of keypoints){
+
+        if(k.score > 0.3){
+
+            ctx.beginPath();
+
+            ctx.arc(k.x,k.y,5,0,Math.PI*2);
+
+            ctx.fill();
+
+        }
+
+    }
+
+}
+
+async function detect(){
+
+    const poses = await detector.estimatePoses(video);
+
+    ctx.clearRect(
+        0,0,
+        canvas.width,
+        canvas.height
+    );
+
+    if(poses.length){
+
+        drawKeypoints(
+            poses[0].keypoints
+        );
+
+        const action =
+            detectAction(poses[0]);
+
+        document.getElementById(
+            "actionBox"
+        ).innerHTML = action;
+
+    }
+
+    requestAnimationFrame(detect);
+
+}
+
+loadModel();
+
+</script>
+
+</body>
+</html>
